@@ -1,0 +1,15 @@
+# Data files (uploaded by instructor at runtime)
+data/
+
+# PyInstaller build output
+dist/
+build/
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test - SQL Skills Tester</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <!-- Top bar -->
+    <header class="topbar">
+        <a href="/" class="topbar-title">SQL Skills Tester</a>
+        <div class="topbar-center">
+            <span id="progress-text">0 / 0 answered</span>
+            <div class="progress-track"><div id="progress-bar" class="progress-fill"></div></div>
+        </div>
+        <button id="finish-btn" onclick="finishTest()" class="btn btn-success btn-sm" style="display:none">Finish Test</button>
+    </header>
+
+    <div class="test-layout">
+        <!-- Sidebar: schema reference -->
+        <aside class="sidebar">
+            <h3>Database Tables</h3>
+            <p class="hint">Click a table to preview its data.</p>
+            <div id="schema-panel"></div>
+        </aside>
+
+        <!-- Main content -->
+        <main class="test-main">
+            <!-- Question indicators -->
+            <div id="question-indicators" class="indicators"></div>
+
+            <!-- Question -->
+            <div class="card question-card">
+                <div id="question-number" class="question-num"></div>
+                <div id="question-text" class="question-text"></div>
+            </div>
+
+            <!-- Practice area -->
+            <div class="card">
+                <h3>Practice Area</h3>
+                <p class="hint">Explore the data freely. Press Ctrl+Enter to run.</p>
+                <textarea id="practice-sql" class="sql-editor" placeholder="Write practice queries here..." rows="4"></textarea>
+                <div class="btn-row">
+                    <button onclick="runPractice()" class="btn btn-secondary">Run Query</button>
+                    <button onclick="clearPractice()" class="btn btn-ghost">Clear</button>
+                </div>
+                <div id="practice-results" class="results-area"></div>
+            </div>
+
+            <!-- Answer area -->
+            <div class="card answer-card">
+                <h3>Your Answer</h3>
+                <p class="hint">Submit your final query. This locks in once submitted.</p>
+                <textarea id="answer-sql" class="sql-editor" placeholder="Write your final answer here..." rows="4"></textarea>
+                <div class="btn-row">
+                    <button id="submit-btn" onclick="confirmSubmit()" class="btn btn-primary">Submit Answer</button>
+                </div>
+                <div id="feedback" class="feedback" style="display:none"></div>
+                <div id="expected-section" style="display:none">
+                    <h4>Expected Output:</h4>
+                    <div id="expected-results" class="results-area"></div>
+                    <h4 style="margin-top:12px">Your Output:</h4>
+                    <div id="student-results" class="results-area"></div>
+                </div>
+            </div>
+
+            <!-- Navigation -->
+            <div class="nav-row">
+                <button id="prev-btn" onclick="prevQuestion()" class="btn btn-ghost">&larr; Previous</button>
+                <button id="next-btn" onclick="nextQuestion()" class="btn btn-ghost">Next &rarr;</button>
+            </div>
+        </main>
+    </div>
+
+    <!-- Results overlay -->
+    <div id="results-overlay" class="overlay" style="display:none">
+        <div class="overlay-box">
+            <h2>Test Complete</h2>
+            <div class="score-ring">
+                <span id="final-score" class="score-value">0%</span>
+            </div>
+            <p id="final-detail" class="score-detail"></p>
+            <div id="results-breakdown" class="breakdown"></div>
+            <div class="btn-row" style="justify-content:center; margin-top:20px">
+                <button onclick="closeResults()" class="btn btn-secondary">Review Answers</button>
+                <a href="/setup" class="btn btn-primary">New Test</a>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    const state = {
+        questions: [],
+        tables: [],
+        currentIndex: 0,
+        answers: {},
+        practiceQueries: {},
+        answerDrafts: {}
+    };
+
+    // ── Init ─────────────────────────────────────────────────────
+    async function init() {
+        const [qRes, tRes] = await Promise.all([
+            fetch('/api/questions').then(r => r.json()),
+            fetch('/api/tables').then(r => r.json())
+        ]);
+        state.questions = qRes.questions;
+        state.tables = tRes.tables;
+
+        if (!state.questions.length) {
+            window.location.href = '/setup';
+            return;
+        }
+        renderSchema();
+        loadQuestion(0);
+    }
+
+    // ── Schema sidebar ───────────────────────────────────────────
+    function renderSchema() {
+        const el = document.getElementById('schema-panel');
+        el.innerHTML = state.tables.map(t => `
+            <div class="schema-table" onclick="previewTable('${t.name}')">
+                <div class="schema-name">${t.name}</div>
+                ${t.columns.map(c => `<div class="schema-col">${c.name} <span class="schema-type">${c.type}</span></div>`).join('')}
+                <div class="schema-count">${t.row_count} rows</div>
+            </div>
+        `).join('');
+    }
+
+    async function previewTable(name) {
+        document.getElementById('practice-sql').value = `SELECT * FROM [${name}] LIMIT 50`;
+        await runPractice();
+    }
+
+    // ── Question loading ─────────────────────────────────────────
+    function saveCurrentState() {
+        const pEl = document.getElementById('practice-sql');
+        const aEl = document.getElementById('answer-sql');
+        if (pEl) state.practiceQueries[state.currentIndex] = pEl.value;
+        if (aEl && !state.answers[state.currentIndex]) {
+            state.answerDrafts[state.currentIndex] = aEl.value;
+        }
+    }
+
+    function loadQuestion(index) {
+        saveCurrentState();
+        state.currentIndex = index;
+        const q = state.questions[index];
+
+        document.getElementById('question-number').textContent = `Question ${index + 1} of ${state.questions.length}`;
+        document.getElementById('question-text').textContent = q.question;
+
+        // Restore practice SQL
+        document.getElementById('practice-sql').value = state.practiceQueries[index] || '';
+        document.getElementById('practice-results').innerHTML = '';
+
+        // Restore answer area
+        const answerEl = document.getElementById('answer-sql');
+        const submitBtn = document.getElementById('submit-btn');
+        const a = state.answers[index];
+
+        if (a) {
+            answerEl.value = a.sql;
+            answerEl.disabled = true;
+            submitBtn.disabled = true;
+            showFeedback(a);
+        } else {
+            answerEl.value = state.answerDrafts[index] || '';
+            answerEl.disabled = false;
+            submitBtn.disabled = false;
+            hideFeedback();
+        }
+
+        updateNav();
+        updateProgress();
+    }
+
+    // ── Practice ─────────────────────────────────────────────────
+    async function runPractice() {
+        const sql = document.getElementById('practice-sql').value.trim();
+        if (!sql) return;
+        setLoading('practice-results', true);
+        const res = await fetch('/api/run-query', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sql })
+        });
+        const data = await res.json();
+        renderTable('practice-results', data);
+    }
+
+    function clearPractice() {
+        document.getElementById('practice-sql').value = '';
+        document.getElementById('practice-results').innerHTML = '';
+    }
+
+    // ── Submit answer ────────────────────────────────────────────
+    function confirmSubmit() {
+        const sql = document.getElementById('answer-sql').value.trim();
+        if (!sql) return;
+        if (!confirm('Submit this answer? It cannot be changed.')) return;
+        submitAnswer(sql);
+    }
+
+    async function submitAnswer(sql) {
+        const idx = state.currentIndex;
+        setLoading('feedback', true);
+
+        const res = await fetch('/api/submit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sql, question_index: idx })
+        });
+        const data = await res.json();
+
+        state.answers[idx] = {
+            sql,
+            correct: data.correct,
+            feedback: data.feedback,
+            student: data.student,
+            expected: data.expected
+        };
+
+        document.getElementById('answer-sql').disabled = true;
+        document.getElementById('submit-btn').disabled = true;
+        showFeedback(state.answers[idx]);
+        updateProgress();
+    }
+
+    // ── Feedback ─────────────────────────────────────────────────
+    function showFeedback(answer) {
+        const el = document.getElementById('feedback');
+        el.textContent = answer.feedback;
+        el.className = 'feedback ' + (answer.correct ? 'correct' : 'incorrect');
+        el.style.display = 'block';
+
+        const expSection = document.getElementById('expected-section');
+        if (!answer.correct && answer.expected) {
+            renderTable('expected-results', answer.expected);
+            renderTable('student-results', answer.student);
+            expSection.style.display = 'block';
+        } else {
+            expSection.style.display = 'none';
+        }
+    }
+
+    function hideFeedback() {
+        document.getElementById('feedback').style.display = 'none';
+        document.getElementById('expected-section').style.display = 'none';
+    }
+
+    // ── Table rendering ──────────────────────────────────────────
+    function renderTable(containerId, data) {
+        const el = document.getElementById(containerId);
+        if (data.error) {
+            el.innerHTML = `<div class="msg-error">${esc(data.error)}</div>`;
+            return;
+        }
+        if (!data.columns || !data.columns.length) {
+            el.innerHTML = '<div class="msg-info">No results returned.</div>';
+            return;
+        }
+        const maxRows = 200;
+        let html = `<div class="result-count">${data.rows.length} row(s)</div>`;
+        html += '<div class="table-scroll"><table class="data-table"><thead><tr>';
+        data.columns.forEach(c => html += `<th>${esc(c)}</th>`);
+        html += '</tr></thead><tbody>';
+        data.rows.slice(0, maxRows).forEach(row => {
+            html += '<tr>';
+            row.forEach(v => {
+                html += v === null
+                    ? '<td class="null-val">NULL</td>'
+                    : `<td>${esc(String(v))}</td>`;
+            });
+            html += '</tr>';
+        });
+        if (data.rows.length > maxRows) {
+            html += `<tr><td colspan="${data.columns.length}" class="truncated">...${data.rows.length - maxRows} more rows</td></tr>`;
+        }
+        html += '</tbody></table></div>';
+        el.innerHTML = html;
+    }
+
+    function setLoading(id, on) {
+        const el = document.getElementById(id);
+        if (on) el.innerHTML = '<div class="msg-info">Running...</div>';
+    }
+
+    function esc(s) {
+        const d = document.createElement('div');
+        d.textContent = s;
+        return d.innerHTML;
+    }
+
+    // ── Navigation ───────────────────────────────────────────────
+    function prevQuestion() { if (state.currentIndex > 0) loadQuestion(state.currentIndex - 1); }
+    function nextQuestion() { if (state.currentIndex < state.questions.length - 1) loadQuestion(state.currentIndex + 1); }
+
+    function updateNav() {
+        document.getElementById('prev-btn').disabled = state.currentIndex === 0;
+        document.getElementById('next-btn').disabled = state.currentIndex === state.questions.length - 1;
+    }
+
+    function updateProgress() {
+        const total = state.questions.length;
+        const answered = Object.keys(state.answers).length;
+        const correct = Object.values(state.answers).filter(a => a.correct).length;
+
+        document.getElementById('progress-text').textContent = `${answered} / ${total} answered`;
+        document.getElementById('progress-bar').style.width = total ? `${(answered / total) * 100}%` : '0%';
+        document.getElementById('finish-btn').style.display = answered > 0 ? '' : 'none';
+
+        // Question indicators
+        const el = document.getElementById('question-indicators');
+        el.innerHTML = state.questions.map((_, i) => {
+            let cls = 'ind';
+            if (state.answers[i]) cls += state.answers[i].correct ? ' ind-ok' : ' ind-fail';
+            if (i === state.currentIndex) cls += ' ind-cur';
+            return `<span class="${cls}" onclick="loadQuestion(${i})">${i + 1}</span>`;
+        }).join('');
+    }
+
+    // ── Finish ───────────────────────────────────────────────────
+    function finishTest() {
+        const total = state.questions.length;
+        const answered = Object.keys(state.answers).length;
+        if (answered < total && !confirm(`You've answered ${answered} of ${total} questions. Unanswered questions count as incorrect. Finish anyway?`)) return;
+
+        const correct = Object.values(state.answers).filter(a => a.correct).length;
+        const pct = total ? Math.round((correct / total) * 100) : 0;
+
+        document.getElementById('final-score').textContent = pct + '%';
+        document.getElementById('final-detail').textContent = `${correct} out of ${total} correct`;
+
+        document.getElementById('results-breakdown').innerHTML = state.questions.map((q, i) => {
+            const a = state.answers[i];
+            const icon = a ? (a.correct ? '&#10003;' : '&#10007;') : '&mdash;';
+            const cls = a ? (a.correct ? 'rb-ok' : 'rb-fail') : 'rb-skip';
+            return `<div class="rb-item ${cls}"><span class="rb-icon">${icon}</span> Q${i + 1}: ${esc(q.question)}</div>`;
+        }).join('');
+
+        document.getElementById('results-overlay').style.display = 'flex';
+    }
+
+    function closeResults() {
+        document.getElementById('results-overlay').style.display = 'none';
+    }
+
+    // ── Keyboard shortcut ────────────────────────────────────────
+    document.addEventListener('keydown', e => {
+        if (e.ctrlKey && e.key === 'Enter') {
+            if (document.activeElement.id === 'practice-sql') runPractice();
+            else if (document.activeElement.id === 'answer-sql') confirmSubmit();
+        }
+    });
+
+    document.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>

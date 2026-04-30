@@ -1,0 +1,23 @@
+Q: Select all columns from the employees table, ordered by salary from highest to lowest.
+A: SELECT * FROM employees ORDER BY salary DESC
+---
+Q: Find the total number of employees in each department.
+A: SELECT department, COUNT(*) AS employee_count FROM employees GROUP BY department
+---
+Q: List the first name, last name, and salary of employees who earn more than 80000.
+A: SELECT first_name, last_name, salary FROM employees WHERE salary > 80000
+---
+Q: What is the average salary across all employees? Return a single column named avg_salary.
+A: SELECT AVG(salary) AS avg_salary FROM employees
+---
+Q: Find the department with the highest total salary budget (sum of all employee salaries). Return the department name and total salary.
+A: SELECT department, SUM(salary) AS total_salary FROM employees GROUP BY department ORDER BY total_salary DESC LIMIT 1
+---
+Q: List all employees hired in 2020 or later. Show first_name, last_name, and hire_date.
+A: SELECT first_name, last_name, hire_date FROM employees WHERE hire_date >= '2020-01-01'
+---
+Q: Find employees whose last name starts with the letter 'J'. Show all columns.
+A: SELECT * FROM employees WHERE last_name LIKE 'J%'
+---
+Q: Join the employees and departments tables to show each employee's first_name, department, and their department's budget. Use dept_name from departments to match department from employees.
+A: SELECT e.first_name, e.department, d.budget FROM employees e JOIN departments d ON e.department = d.dept_name

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Setup - SQL Skills Tester</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <header class="topbar">
+        <a href="/" class="topbar-title">SQL Skills Tester</a>
+        <nav>
+            <a href="/setup" class="nav-link active">Setup</a>
+            <a href="/test" class="nav-link">Take Test</a>
+        </nav>
+    </header>
+
+    <div class="setup-container">
+        <div id="message" class="message" style="display:none"></div>
+
+        <div class="setup-grid">
+            <!-- Left: Upload CSV -->
+            <section class="card">
+                <h2>1. Upload CSV Files</h2>
+                <p class="hint">Each CSV becomes a database table. First row = column names.</p>
+
+                <div class="form-group">
+                    <label for="csv-file">CSV File</label>
+                    <input type="file" id="csv-file" accept=".csv" onchange="suggestTableName()">
+                </div>
+                <div class="form-group">
+                    <label for="table-name">Table Name</label>
+                    <input type="text" id="table-name" placeholder="e.g. employees">
+                </div>
+                <button onclick="uploadCSV()" class="btn btn-primary">Upload Table</button>
+
+                <hr>
+                <h3>Uploaded Tables</h3>
+                <div id="tables-list"><p class="muted">No tables uploaded yet.</p></div>
+            </section>
+
+            <!-- Right: Upload Questions + Actions -->
+            <section class="card">
+                <h2>2. Upload Questions</h2>
+                <p class="hint">
+                    Text file with questions and expected SQL answers.<br>
+                    Format each question as:
+                </p>
+                <pre class="format-example">Q: Your question text here
+A: SELECT expected_answer FROM table
+---
+Q: Next question
+A: SELECT ... FROM ...</pre>
+
+                <div class="form-group">
+                    <label for="questions-file">Questions File (.txt)</label>
+                    <input type="file" id="questions-file" accept=".txt">
+                </div>
+                <button onclick="uploadQuestions()" class="btn btn-primary">Upload Questions</button>
+                <p id="questions-count" class="status-text"></p>
+
+                <hr>
+                <h2>3. Start</h2>
+                <a href="/test" class="btn btn-success full-width">Open Test Page</a>
+                <button onclick="resetAll()" class="btn btn-danger full-width" style="margin-top:8px">Reset Everything</button>
+            </section>
+        </div>
+    </div>
+
+    <script>
+        function suggestTableName() {
+            const fileInput = document.getElementById('csv-file');
+            const nameInput = document.getElementById('table-name');
+            if (fileInput.files.length && !nameInput.value) {
+                let name = fileInput.files[0].name.replace(/\.csv$/i, '');
+                name = name.replace(/[^a-zA-Z0-9_]/g, '_').replace(/^[0-9]/, '_$&');
+                nameInput.value = name.toLowerCase();
+            }
+        }
+
+        async function uploadCSV() {
+            const fileInput = document.getElementById('csv-file');
+            const nameInput = document.getElementById('table-name');
+            if (!fileInput.files.length) return showMessage('Select a CSV file.', 'error');
+            if (!nameInput.value.trim()) return showMessage('Enter a table name.', 'error');
+
+            const fd = new FormData();
+            fd.append('file', fileInput.files[0]);
+            fd.append('table_name', nameInput.value.trim());
+
+            const res = await fetch('/api/upload-csv', { method: 'POST', body: fd });
+            const data = await res.json();
+            if (data.error) return showMessage(data.error, 'error');
+
+            showMessage(`Table "${data.table_name}" created with ${data.row_count} rows.`, 'success');
+            fileInput.value = '';
+            nameInput.value = '';
+            loadTables();
+        }
+
+        async function uploadQuestions() {
+            const fileInput = document.getElementById('questions-file');
+            if (!fileInput.files.length) return showMessage('Select a questions file.', 'error');
+
+            const fd = new FormData();
+            fd.append('file', fileInput.files[0]);
+
+            const res = await fetch('/api/upload-questions', { method: 'POST', body: fd });
+            const data = await res.json();
+            if (data.error) return showMessage(data.error, 'error');
+
+            showMessage(`${data.count} question(s) loaded successfully.`, 'success');
+            fileInput.value = '';
+            document.getElementById('questions-count').textContent = `${data.count} question(s) loaded`;
+        }
+
+        async function loadTables() {
+            const res = await fetch('/api/tables');
+            const data = await res.json();
+            const el = document.getElementById('tables-list');
+            if (!data.tables.length) {
+                el.innerHTML = '<p class="muted">No tables uploaded yet.</p>';
+                return;
+            }
+            el.innerHTML = data.tables.map(t => `
+                <div class="table-card">
+                    <strong>${t.name}</strong>
+                    <span class="muted">${t.row_count} rows</span>
+                    <div class="col-badges">
+                        ${t.columns.map(c => `<span class="badge">${c.name} <small>${c.type}</small></span>`).join('')}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        async function resetAll() {
+            if (!confirm('Delete all tables and questions?')) return;
+            await fetch('/api/reset', { method: 'POST' });
+            loadTables();
+            document.getElementById('questions-count').textContent = '';
+            showMessage('All data cleared.', 'success');
+        }
+
+        function showMessage(text, type) {
+            const el = document.getElementById('message');
+            el.textContent = text;
+            el.className = 'message ' + type;
+            el.style.display = 'block';
+            setTimeout(() => el.style.display = 'none', 5000);
+        }
+
+        loadTables();
+    </script>
+</body>
+</html>
